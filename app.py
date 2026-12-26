@@ -151,6 +151,107 @@ def money(value: float, currency: str) -> str:
     return f"₹{value:,.2f}" if currency == "INR" else f"${value:,.2f}"
 
 
+def comparison_cards_html(res: dict) -> str:
+    """Animated INR vs USD cards: the higher % gets the wider card and the much bigger number."""
+    inr_pct, usd_pct = round(res["inr_hike_pct"], 2), round(res["usd_change_pct"], 2)
+
+    def card(pct, other, flag, title, sub, meta, banner):
+        state = "win" if pct > other else ("lose" if pct < other else "tie")
+        color = "#34d399" if pct > 0 else ("#f87171" if pct < 0 else "#60a5fa")
+        badge = '<span class="badge">▲ HIGHER</span>' if state == "win" else ""
+        width = max(abs(pct), 0.01) / max(abs(inr_pct), abs(usd_pct), 0.01) * 100
+        return f"""
+        <div class="card {state}">
+          <div class="banner {banner}">{flag_svg(flag, 24, 16)}<span>{title}</span></div>
+          <div class="body">
+            <div class="badge-row">{badge}</div>
+            <div class="value" style="color:{color}" data-target="{pct}">{pct:+.2f}%</div>
+            <div class="track"><div class="fill" style="--w:{width:.1f}%;background:{color}"></div></div>
+            <div class="sub">{sub}</div>
+            <div class="meta">{meta}</div>
+          </div>
+        </div>"""
+
+    cards = card(
+        inr_pct, usd_pct, "IN", "INR Salary Hike",
+        f'{res["inr_diff"]:+,.0f} ₹ / month',
+        f'{money(res["previous_salary"], "INR")} → {money(res["current_salary"], "INR")}',
+        "in",
+    ) + card(
+        usd_pct, inr_pct, "US", "USD Hike",
+        f'{res["usd_diff"]:+,.2f} $ / month',
+        f'{money(res["previous_usd"], "USD")} → {money(res["current_usd"], "USD")}',
+        "us",
+    )
+
+    return """
+    <style>
+      * { box-sizing:border-box; margin:0; padding:0; font-family:'Source Sans Pro',system-ui,sans-serif; }
+      body { background:transparent; }
+      .row { display:flex; gap:14px; height:310px; padding:10px 6px; align-items:stretch; }
+      .card { flex:1 1 0; min-width:0; background:linear-gradient(180deg,#0f172a,#111827);
+              border:1.5px solid #334155; border-radius:18px; overflow:hidden; opacity:0;
+              animation:rise .6s ease-out forwards; }
+      .card + .card { animation-delay:.15s; }
+      .card.win { border-color:#60a5fa;
+                  animation:rise .6s ease-out forwards, grow .8s 1.4s cubic-bezier(.2,.8,.2,1) forwards,
+                            glow 2.4s 2.2s ease-in-out infinite; }
+      .card.lose { animation:rise .6s ease-out forwards, shrink .8s 1.4s ease forwards; }
+      .card.win + .card, .card + .card.win { animation-delay:.15s, 1.4s, 2.2s; }
+      .banner { display:flex; align-items:center; gap:9px; padding:11px 14px; font-size:12px;
+                font-weight:800; letter-spacing:1px; text-transform:uppercase; color:#f1f5f9; }
+      .banner.in { background:linear-gradient(90deg,rgba(255,153,51,.3),#1e293b,rgba(19,136,8,.3)); }
+      .banner.us { background:linear-gradient(90deg,rgba(60,59,110,.6),#1e293b,rgba(178,34,52,.35)); }
+      .body { padding:10px 18px; }
+      .badge-row { height:24px; }
+      .badge { display:inline-block; background:#1d4ed8; color:#fff; font-size:10.5px; font-weight:800;
+               padding:3px 10px; border-radius:99px; letter-spacing:1px; opacity:0;
+               animation:pop .5s 1.8s cubic-bezier(.3,1.8,.5,1) forwards; }
+      .value { height:92px; display:flex; align-items:center; font-weight:900; letter-spacing:-1.5px;
+               white-space:nowrap; font-variant-numeric:tabular-nums;
+               font-size:clamp(28px,7vw,46px); transition:font-size .8s cubic-bezier(.2,.8,.2,1); }
+      .go .win .value { font-size:clamp(40px,11.5vw,78px); }
+      .go .lose .value { font-size:clamp(20px,4.6vw,30px); }
+      .track { height:7px; background:#1e293b; border-radius:99px; overflow:hidden; margin-bottom:10px; }
+      .fill { height:100%; width:0; border-radius:99px; animation:bar 1.2s .3s ease-out forwards; }
+      .sub { color:#cbd5e1; font-size:14px; font-weight:600; }
+      .meta { color:#94a3b8; font-size:11.5px; margin-top:4px; }
+      .banner { height:46px; line-height:1.15; }
+      @media (max-width:480px) {
+        .row { gap:8px; padding:10px 4px; }
+        .banner { font-size:9.5px; letter-spacing:.2px; padding:6px 8px; gap:6px; }
+        .banner svg { width:16px; height:11px; }
+        .body { padding:10px 10px; }
+        .sub { font-size:12px; }
+        .meta { font-size:10px; }
+      }
+      @keyframes rise { from{opacity:0; transform:translateY(22px)} to{opacity:1; transform:none} }
+      @keyframes grow { to{flex-grow:1.55} }
+      @keyframes shrink { to{flex-grow:.8} }
+      @keyframes glow { 0%,100%{box-shadow:0 0 0 rgba(96,165,250,0)} 50%{box-shadow:0 0 9px rgba(96,165,250,.75)} }
+      @keyframes pop { from{opacity:0; transform:scale(.4)} to{opacity:1; transform:scale(1)} }
+      @keyframes bar { to{width:var(--w)} }
+    </style>
+    <div class="row" id="row">""" + cards + """</div>
+    <script>
+      const fmt = v => (v >= 0 ? "+" : "") + v.toFixed(2) + "%";
+      document.querySelectorAll(".value").forEach(el => {
+        const target = parseFloat(el.dataset.target);
+        let start = null;
+        el.textContent = fmt(0);
+        const step = t => {
+          start = start || t;
+          const p = Math.min((t - start) / 1300, 1);
+          el.textContent = fmt(target * (1 - Math.pow(1 - p, 3)));
+          if (p < 1) requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+      setTimeout(() => document.getElementById("row").classList.add("go"), 1400);
+    </script>
+    """
+
+
 default_prev_date = date(
     date.today().year - 1, date.today().month, min(date.today().day, 28)
 )
@@ -216,6 +317,7 @@ st.markdown(
         border-radius: 16px;
         overflow: hidden;
         box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+        height: 100%;
       }
       .big-banner {
         display: flex;
@@ -240,6 +342,9 @@ st.markdown(
         padding: 20px 24px 22px 24px;
       }
       .big-value {
+        display: flex;
+        align-items: center;
+        min-height: 62px;
         font-size: 46px;
         font-weight: 900;
         line-height: 1.05;
@@ -260,11 +365,12 @@ st.markdown(
         background: #0f172a;
         border: 1px solid #334155;
         border-radius: 12px;
-        padding: 13px 16px;
+        padding: 9px 12px;
         height: 100%;
+        animation: miniIn .6s 1.8s ease-out both;
       }
       .mini-title {
-        font-size: 11px;
+        font-size: 10px;
         color: #94a3b8;
         font-weight: 700;
         text-transform: uppercase;
@@ -272,15 +378,16 @@ st.markdown(
         margin-bottom: 4px;
       }
       .mini-value {
-        font-size: 20px;
+        font-size: 15px;
         font-weight: 800;
         line-height: 1.15;
       }
       .mini-sub {
-        font-size: 11.5px;
+        font-size: 10px;
         color: #94a3b8;
         margin-top: 3px;
       }
+      @keyframes miniIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
       .analysis-box {
         background: #f8fafc;
         border: 1px solid #e2e8f0;
@@ -569,47 +676,21 @@ if res:
         unsafe_allow_html=True,
     )
 
-    inr_cls = "pos" if res["inr_hike_pct"] > 0 else ("neg" if res["inr_hike_pct"] < 0 else "neu")
-    usd_cls = "pos" if res["usd_change_pct"] > 0 else ("neg" if res["usd_change_pct"] < 0 else "neu")
+    inr_pct = res["inr_hike_pct"]
+    usd_pct = res["usd_change_pct"]
+
+    inr_cls = "pos" if inr_pct > 0 else ("neg" if inr_pct < 0 else "neu")
+    usd_cls = "pos" if usd_pct > 0 else ("neg" if usd_pct < 0 else "neu")
     spread_cls = "pos" if res["vs_us_annual_spread"] > 0 else ("neg" if res["vs_us_annual_spread"] < 0 else "neu")
     fx_cls = "pos" if res["fx_drag_pct"] > 0 else ("neg" if res["fx_drag_pct"] < 0 else "neu")
 
-    # BIG PRIMARY CARDS WITH FLAG BANNERS
-    b1, b2 = st.columns(2)
-    with b1:
-        st.markdown(
-            f"""
-            <div class="big-card">
-              <div class="big-banner banner-in">
-                {flag_svg("IN", width=24, height=16)}
-                <span>INR Salary Hike</span>
-              </div>
-              <div class="big-body">
-                <div class="big-value {inr_cls}">{res["inr_hike_pct"]:+.2f}%</div>
-                <div class="big-sub">{res["inr_diff"]:+,.0f} ₹ / month</div>
-                <div class="big-meta">{money(res["previous_salary"], "INR")} → {money(res["current_salary"], "INR")}</div>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with b2:
-        st.markdown(
-            f"""
-            <div class="big-card">
-              <div class="big-banner banner-us">
-                {flag_svg("US", width=24, height=16)}
-                <span>USD-Equivalent Hike</span>
-              </div>
-              <div class="big-body">
-                <div class="big-value {usd_cls}">{res["usd_change_pct"]:+.2f}%</div>
-                <div class="big-sub">{res["usd_diff"]:+,.2f} $ / month</div>
-                <div class="big-meta">{money(res["previous_usd"], "USD")} → {money(res["current_usd"], "USD")}</div>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    # BIG PRIMARY CARDS (animated)
+    if hasattr(st, "iframe"):
+        st.iframe(comparison_cards_html(res), height=312)
+    else:  # older Streamlit versions
+        import streamlit.components.v1 as components
+
+        components.html(comparison_cards_html(res), height=312)
 
     st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
 
@@ -647,20 +728,20 @@ if res:
     )
 
     with tab_analysis:
-        if res["usd_change_pct"] < 0:
+        if usd_pct < 0:
             verdict_line = (
-                f"<strong>Bottom line:</strong> Your INR hike was <strong>{res['inr_hike_pct']:+.2f}%</strong>, "
-                f"but rupee depreciation absorbed the entire gain, leaving USD value <strong>{res['usd_change_pct']:+.2f}%</strong>."
+                f"<strong>Bottom line:</strong> Your INR hike was <strong>{inr_pct:+.2f}%</strong>, "
+                f"but rupee depreciation absorbed the entire gain, leaving USD value <strong>{usd_pct:+.2f}%</strong>."
             )
         elif res["vs_us_annual_spread"] >= 0:
             verdict_line = (
-                f"<strong>Bottom line:</strong> Strong growth. Your USD-equivalent hike (<strong>{res['usd_change_pct']:+.2f}%</strong>, "
+                f"<strong>Bottom line:</strong> Strong growth. Your USD-equivalent hike (<strong>{usd_pct:+.2f}%</strong>, "
                 f"<strong>{res['annualized_usd_hike_pct']:+.2f}%/yr</strong>) beats the US <strong>{res['designation']}</strong> "
                 f"benchmark (<strong>{res['us_benchmark_pct']:.2f}%/yr</strong>)."
             )
         else:
             verdict_line = (
-                f"<strong>Bottom line:</strong> Positive in USD (<strong>{res['usd_change_pct']:+.2f}%</strong>), "
+                f"<strong>Bottom line:</strong> Positive in USD (<strong>{usd_pct:+.2f}%</strong>), "
                 f"but your annualized USD pace (<strong>{res['annualized_usd_hike_pct']:+.2f}%/yr</strong>) trails the US "
                 f"<strong>{res['designation']}</strong> benchmark (<strong>{res['us_benchmark_pct']:.2f}%/yr</strong>)."
             )
@@ -738,8 +819,8 @@ if res:
     with tab_share:
         summary_text = (
             f"Salary Reality Check ({res['designation']} · {res['industry']})\n"
-            f"• INR Hike: {res['inr_hike_pct']:+.2f}% ({money(res['previous_salary'], 'INR')} → {money(res['current_salary'], 'INR')})\n"
-            f"• USD-Equivalent Hike: {res['usd_change_pct']:+.2f}% ({money(res['previous_usd'], 'USD')} → {money(res['current_usd'], 'USD')})\n"
+            f"• INR Hike: {inr_pct:+.2f}% ({money(res['previous_salary'], 'INR')} → {money(res['current_salary'], 'INR')})\n"
+            f"• USD-Equivalent Hike: {usd_pct:+.2f}% ({money(res['previous_usd'], 'USD')} → {money(res['current_usd'], 'USD')})\n"
             f"• Annualized USD Pace: {res['annualized_usd_hike_pct']:+.2f}%/yr vs US Peer Avg {res['us_benchmark_pct']:.2f}%/yr "
             f"({res['vs_us_annual_spread']:+.2f}%)"
         )
