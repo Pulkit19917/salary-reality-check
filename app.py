@@ -151,24 +151,48 @@ def money(value: float, currency: str) -> str:
     return f"₹{value:,.2f}" if currency == "INR" else f"${value:,.2f}"
 
 
+def verdict_sentence(inr_pct: float, usd_pct: float) -> str:
+    """One plain line that says what the hike is really worth in USD terms."""
+    inr, usd = round(inr_pct, 1), round(usd_pct, 1)
+
+    def moved(v):
+        return "did not change" if v == 0 else f"{'rose' if v > 0 else 'fell'} {abs(v):.1f}%"
+
+    if inr > 0 and usd < 0:
+        return f"Your salary {moved(inr)} in rupees, but {moved(usd)} in dollars."
+    if inr > 0 and 0 < usd < inr:
+        return f"Your {inr:.1f}% hike in rupees is only {usd:.1f}% in dollars."
+    return f"Your salary {moved(inr)} in rupees and {moved(usd)} in dollars."
+
+
 def comparison_cards_html(res: dict) -> str:
-    """Animated INR vs USD cards: the higher % gets the wider card and the much bigger number."""
+    """Animated reveal: the INR hike looks big first, then the USD-terms figure takes over."""
     inr_pct, usd_pct = round(res["inr_hike_pct"], 2), round(res["usd_change_pct"], 2)
 
-    def card(pct, other, flag, title, sub, meta, banner):
-        state = "win" if pct > other else ("lose" if pct < other else "tie")
+    # Today's salary converted back at the old rate: its worth in USD terms, shown in rupees
+    adjusted_inr = res["current_usd"] * res["historical_rate"]
+    difference = adjusted_inr - res["current_salary"]
+    arrow = "↓" if difference < -0.5 else ("↑" if difference > 0.5 else "=")
+    note = (
+        f'<div class="note">({arrow} Your {money(res["current_salary"], "INR")} is worth '
+        f'<b>{money(adjusted_inr, "INR")}</b> at the old dollar rate)</div>'
+    )
+
+    def card(pct, other, flag, title, sub, meta, banner, extra=""):
+        role = "looks" if banner == "in" else "real"
+        tag = "LOOKS LIKE" if banner == "in" else "IN USD TERMS"
         color = "#34d399" if pct > 0 else ("#f87171" if pct < 0 else "#60a5fa")
-        badge = '<span class="badge">▲ HIGHER</span>' if state == "win" else ""
         width = max(abs(pct), 0.01) / max(abs(inr_pct), abs(usd_pct), 0.01) * 100
         return f"""
-        <div class="card {state}">
+        <div class="card {role}">
           <div class="banner {banner}">{flag_svg(flag, 24, 16)}<span>{title}</span></div>
           <div class="body">
-            <div class="badge-row">{badge}</div>
+            <div class="badge-row"><span class="badge">{tag}</span></div>
             <div class="value" style="color:{color}" data-target="{pct}">{pct:+.2f}%</div>
             <div class="track"><div class="fill" style="--w:{width:.1f}%;background:{color}"></div></div>
             <div class="sub">{sub}</div>
             <div class="meta">{meta}</div>
+            {extra}
           </div>
         </div>"""
 
@@ -181,7 +205,7 @@ def comparison_cards_html(res: dict) -> str:
         usd_pct, inr_pct, "US", "USD Hike",
         f'{res["usd_diff"]:+,.2f} $ / month',
         f'{money(res["previous_usd"], "USD")} → {money(res["current_usd"], "USD")}',
-        "us",
+        "us", note,
     )
 
     return """
@@ -193,11 +217,13 @@ def comparison_cards_html(res: dict) -> str:
               border:1.5px solid #334155; border-radius:18px; overflow:hidden; opacity:0;
               animation:rise .6s ease-out forwards; }
       .card + .card { animation-delay:.15s; }
-      .card.win { border-color:#60a5fa;
-                  animation:rise .6s ease-out forwards, grow .8s 1.4s cubic-bezier(.2,.8,.2,1) forwards,
-                            glow 2.4s 2.2s ease-in-out infinite; }
-      .card.lose { animation:rise .6s ease-out forwards, shrink .8s 1.4s ease forwards; }
-      .card.win + .card, .card + .card.win { animation-delay:.15s, 1.4s, 2.2s; }
+      .card { transition:flex-grow .9s cubic-bezier(.2,.8,.2,1), opacity .6s, border-color .6s; }
+      .row .looks { flex-grow:1.55; }
+      .row .real { flex-grow:.8; }
+      .row.go .looks { flex-grow:.8; }
+      .row.go .real { flex-grow:1.55; border-color:#60a5fa; }
+      .go .real .banner { box-shadow:inset 0 -2px #60a5fa; }
+      .go .real { animation:rise .6s ease-out forwards, glow 2.4s 1s ease-in-out infinite; }
       .banner { display:flex; align-items:center; gap:9px; padding:11px 14px; font-size:12px;
                 font-weight:800; letter-spacing:1px; text-transform:uppercase; color:#f1f5f9; }
       .banner.in { background:linear-gradient(90deg,rgba(255,153,51,.3),#1e293b,rgba(19,136,8,.3)); }
@@ -205,13 +231,14 @@ def comparison_cards_html(res: dict) -> str:
       .body { padding:10px 18px; }
       .badge-row { height:24px; }
       .badge { display:inline-block; background:#1d4ed8; color:#fff; font-size:10.5px; font-weight:800;
-               padding:3px 10px; border-radius:99px; letter-spacing:1px; opacity:0;
-               animation:pop .5s 1.8s cubic-bezier(.3,1.8,.5,1) forwards; }
+               padding:3px 10px; border-radius:99px; letter-spacing:1px; white-space:nowrap;
+               animation:pop .5s .5s cubic-bezier(.3,1.8,.5,1) both; }
+      .looks .badge { background:#475569; }
       .value { height:92px; display:flex; align-items:center; font-weight:900; letter-spacing:-1.5px;
                white-space:nowrap; font-variant-numeric:tabular-nums;
                font-size:clamp(28px,7vw,46px); transition:font-size .8s cubic-bezier(.2,.8,.2,1); }
-      .go .win .value { font-size:clamp(40px,11.5vw,78px); }
-      .go .lose .value { font-size:clamp(20px,4.6vw,30px); }
+      .looks .value, .go .real .value { font-size:clamp(34px,11.5vw,78px); }
+      .real .value, .go .looks .value { font-size:clamp(20px,4.6vw,30px); }
       .track { height:7px; background:#1e293b; border-radius:99px; overflow:hidden; margin-bottom:10px; }
       .fill { height:100%; width:0; border-radius:99px; animation:bar 1.2s .3s ease-out forwards; }
       .sub { color:#cbd5e1; font-size:14px; font-weight:600; }
@@ -225,9 +252,9 @@ def comparison_cards_html(res: dict) -> str:
         .sub { font-size:12px; }
         .meta { font-size:10px; }
       }
+      .note { color:#fbbf24; font-size:12px; line-height:1.35; margin-top:8px; opacity:0; }
+      .go .note { animation:pop .5s .7s ease-out forwards; }
       @keyframes rise { from{opacity:0; transform:translateY(22px)} to{opacity:1; transform:none} }
-      @keyframes grow { to{flex-grow:1.55} }
-      @keyframes shrink { to{flex-grow:.8} }
       @keyframes glow { 0%,100%{box-shadow:0 0 0 rgba(96,165,250,0)} 50%{box-shadow:0 0 9px rgba(96,165,250,.75)} }
       @keyframes pop { from{opacity:0; transform:scale(.4)} to{opacity:1; transform:scale(1)} }
       @keyframes bar { to{width:var(--w)} }
@@ -247,7 +274,7 @@ def comparison_cards_html(res: dict) -> str:
         };
         requestAnimationFrame(step);
       });
-      setTimeout(() => document.getElementById("row").classList.add("go"), 1400);
+      setTimeout(() => document.getElementById("row").classList.add("go"), 2400);
     </script>
     """
 
@@ -388,6 +415,11 @@ st.markdown(
         margin-top: 3px;
       }
       @keyframes miniIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+      .verdict { font-size: 1.3rem; font-weight: 800; line-height: 1.35; margin: 4px 0 8px 0; }
+      .needed { background: #fffbeb; border: 1px solid #f59e0b; border-radius: 12px; padding: 14px 18px; color: #0f172a; margin-bottom: 4px; }
+      .needed-title { font-size: 13px; font-weight: 700; }
+      .needed-value { font-size: 22px; font-weight: 900; margin: 2px 0; }
+      .needed-sub { font-size: 13px; color: #475569; }
       .analysis-box {
         background: #f8fafc;
         border: 1px solid #e2e8f0;
@@ -684,6 +716,11 @@ if res:
     spread_cls = "pos" if res["vs_us_annual_spread"] > 0 else ("neg" if res["vs_us_annual_spread"] < 0 else "neu")
     fx_cls = "pos" if res["fx_drag_pct"] > 0 else ("neg" if res["fx_drag_pct"] < 0 else "neu")
 
+    st.markdown(
+        f'<div class="verdict">{verdict_sentence(inr_pct, usd_pct)}</div>',
+        unsafe_allow_html=True,
+    )
+
     # BIG PRIMARY CARDS (animated)
     if hasattr(st, "iframe"):
         st.iframe(comparison_cards_html(res), height=312)
@@ -691,6 +728,30 @@ if res:
         import streamlit.components.v1 as components
 
         components.html(comparison_cards_html(res), height=312)
+
+    # WHAT HIKE DID I NEED to keep the same USD salary?
+    needed_salary = res["previous_salary"] * res["current_rate"] / res["historical_rate"]
+    needed_pct = (needed_salary / res["previous_salary"] - 1) * 100
+    gap = res["current_salary"] - needed_salary
+    gap_text = (
+        f"You are {money(abs(gap), 'INR')} a month short."
+        if gap < -0.5
+        else (
+            f"You are {money(gap, 'INR')} a month ahead."
+            if gap > 0.5
+            else "You are exactly level."
+        )
+    )
+    st.markdown(
+        f"""
+        <div class="needed">
+          <div class="needed-title">What hike did I need to stay level in USD?</div>
+          <div class="needed-value">{needed_pct:+.2f}% &nbsp;·&nbsp; {money(needed_salary, "INR")} / month</div>
+          <div class="needed-sub">{gap_text}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
 
